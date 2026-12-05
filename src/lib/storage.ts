@@ -10,6 +10,21 @@ import {
 
 const LOCAL_DIR = path.resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.LOCAL_STORAGE_DIR || ".data/uploads");
 
+function isSupabaseEnabled(): boolean {
+  return (
+    process.env.STORAGE_DRIVER === "supabase" &&
+    Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY)
+  );
+}
+
+function getSupabaseConfig() {
+  return {
+    url: (process.env.SUPABASE_URL || "").replace(/\/+$/, ""),
+    key: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+    bucket: process.env.SUPABASE_STORAGE_BUCKET || "healthhack-attachments",
+  };
+}
+
 function isS3Enabled(): boolean {
   return process.env.STORAGE_DRIVER === "s3" && Boolean(process.env.S3_BUCKET && process.env.S3_ENDPOINT);
 }
@@ -78,6 +93,25 @@ export async function saveAttachmentObject(
   const safeId = crypto.randomUUID();
   const storedKey = `tickets/${ticketId}/${safeId}${ext}`;
 
+  if (isSupabaseEnabled()) {
+    const { url, key, bucket } = getSupabaseConfig();
+    const res = await fetch(`${url}/storage/v1/object/${bucket}/${storedKey}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+        "Content-Type": mimeType,
+        "x-upsert": "true",
+      },
+      body: new Uint8Array(buffer),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      throw new Error(`Supabase Storage upload failed: ${errText}`);
+    }
+    return storedKey;
+  }
+
   if (isS3Enabled()) {
     const client = getS3Client();
     await client.send(
@@ -91,13 +125,28 @@ export async function saveAttachmentObject(
     return storedKey;
   }
 
-  const fullPath = path.join(LOCAL_DIR, storedKey);
+  const fullPath = path.join(/*turbopackIgnore: true*/ LOCAL_DIR, storedKey);
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
   await fs.writeFile(fullPath, buffer);
   return storedKey;
 }
 
 export async function readAttachmentObject(storedKey: string): Promise<Buffer> {
+  if (isSupabaseEnabled()) {
+    const { url, key, bucket } = getSupabaseConfig();
+    const res = await fetch(`${url}/storage/v1/object/${bucket}/${storedKey}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Supabase Storage download failed (${res.status})`);
+    }
+    return Buffer.from(await res.arrayBuffer());
+  }
+
   if (isS3Enabled()) {
     const client = getS3Client();
     const res = await client.send(
@@ -119,6 +168,18 @@ export async function readAttachmentObject(storedKey: string): Promise<Buffer> {
 }
 
 export async function deleteAttachmentObject(storedKey: string): Promise<void> {
+  if (isSupabaseEnabled()) {
+    const { url, key, bucket } = getSupabaseConfig();
+    await fetch(`${url}/storage/v1/object/${bucket}/${storedKey}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+      },
+    });
+    return;
+  }
+
   if (isS3Enabled()) {
     const client = getS3Client();
     await client.send(
