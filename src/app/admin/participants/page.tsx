@@ -87,6 +87,13 @@ function ParticipantsContent({ admin }: { admin: AdminUserSession }) {
   const [importParsing, setImportParsing] = useState(false);
   const [importCommitting, setImportCommitting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+    created: number;
+    updated: number;
+    skipped: number;
+  } | null>(null);
 
   const canVerify = admin.permissions.includes(PERMISSIONS.PARTICIPANTS_VERIFY);
 
@@ -267,35 +274,78 @@ function ParticipantsContent({ admin }: { admin: AdminUserSession }) {
       setImportOpen(false);
       return;
     }
+
+    const CHUNK_SIZE = 50;
+    const startOffset = importProgress?.processed || 0;
+    let processed = startOffset;
+    let created = importProgress?.created || 0;
+    let updated = importProgress?.updated || 0;
+    let skipped = importProgress?.skipped || 0;
+
     setImportCommitting(true);
     setImportError(null);
+    setImportProgress({
+      processed,
+      total: validRows.length,
+      created,
+      updated,
+      skipped,
+    });
+
     try {
-      const res = await fetch("/api/admin/participants/import/commit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rows: validRows.map((r) => ({
-            teamIdCode: r.teamIdCode,
-            email: r.email,
-            teamName: r.teamName,
-            action: r.action,
-            existingId: r.existingMatch?.id || null,
-          })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setImportError(data.error || "Failed to import teams.");
-        return;
+      for (let i = startOffset; i < validRows.length; i += CHUNK_SIZE) {
+        const chunk = validRows.slice(i, i + CHUNK_SIZE);
+        const isFinalChunk = i + CHUNK_SIZE >= validRows.length;
+
+        const res = await fetch("/api/admin/participants/import/commit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            isFinalChunk,
+            rows: chunk.map((r) => ({
+              teamIdCode: r.teamIdCode,
+              email: r.email,
+              teamName: r.teamName,
+              action: r.action,
+              existingId: r.existingMatch?.id || null,
+            })),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setImportError(
+            `${data.error || "Chunk failed"} — Progress saved at ${processed}/${validRows.length}. Click Resume Import to continue remaining rows.`
+          );
+          return;
+        }
+
+        processed = Math.min(validRows.length, i + chunk.length);
+        created += data.createdCount || 0;
+        updated += data.updatedCount || 0;
+        skipped += data.skippedCount || 0;
+
+        setImportProgress({
+          processed,
+          total: validRows.length,
+          created,
+          updated,
+          skipped,
+        });
       }
+
       toast({
         title: "Import completed",
-        description: `Created: ${data.createdCount}, Updated: ${data.updatedCount}, Skipped: ${data.skippedCount}`,
+        description: `Created: ${created}, Updated: ${updated}, Skipped: ${skipped}`,
         type: "success",
       });
       setImportOpen(false);
       setImportRows([]);
+      setImportProgress(null);
       load();
+    } catch {
+      setImportError(
+        `Network error at ${processed}/${validRows.length}. Click Resume Import to continue only the remaining rows.`
+      );
     } finally {
       setImportCommitting(false);
     }
@@ -334,6 +384,7 @@ function ParticipantsContent({ admin }: { admin: AdminUserSession }) {
               onClick={() => {
                 setImportError(null);
                 setImportRows([]);
+                setImportProgress(null);
                 setImportOpen(true);
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white"
@@ -826,11 +877,35 @@ function ParticipantsContent({ admin }: { admin: AdminUserSession }) {
           </div>
         )}
 
+        {importProgress && (
+          <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50/60 p-4 space-y-2 dark:border-teal-800 dark:bg-teal-950/30">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span>
+                Importing teams: {importProgress.processed} / {importProgress.total} (
+                {Math.round((importProgress.processed / Math.max(1, importProgress.total)) * 100)}%)
+              </span>
+              <span className="text-[var(--text-secondary)]">
+                Created: {importProgress.created} · Updated: {importProgress.updated} · Skipped:{" "}
+                {importProgress.skipped}
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-muted)]">
+              <div
+                className="h-full bg-teal-600 transition-all duration-300"
+                style={{
+                  width: `${Math.round((importProgress.processed / Math.max(1, importProgress.total)) * 100)}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
+            disabled={importCommitting}
             onClick={() => setImportOpen(false)}
-            className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium"
+            className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium disabled:opacity-50"
           >
             Cancel
           </button>
@@ -841,7 +916,11 @@ function ParticipantsContent({ admin }: { admin: AdminUserSession }) {
               onClick={handleCommitImport}
               className="rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 px-5 py-2 text-xs font-semibold text-white"
             >
-              {importCommitting ? "Importing..." : "Confirm & Import Approved Teams"}
+              {importCommitting
+                ? `Importing (${importProgress?.processed || 0}/${importProgress?.total || 0})...`
+                : importProgress && importProgress.processed > 0 && importProgress.processed < importProgress.total
+                  ? "Resume Import (Remaining Rows)"
+                  : "Confirm & Import Approved Teams"}
             </button>
           )}
         </div>

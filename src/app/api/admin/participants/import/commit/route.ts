@@ -16,7 +16,8 @@ const commitRowSchema = z.object({
 });
 
 const commitSchema = z.object({
-  rows: z.array(commitRowSchema).min(1).max(2000),
+  rows: z.array(commitRowSchema).min(1).max(500),
+  isFinalChunk: z.boolean().optional().default(true),
 });
 
 export async function POST(request: NextRequest) {
@@ -33,83 +34,157 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let createdCount = 0;
-  let updatedCount = 0;
-  let skippedCount = 0;
+  const approvedRows = parsed.data.rows.filter((r) => r.action === "APPROVE");
+  const skippedCount = parsed.data.rows.length - approvedRows.length;
 
-  for (const row of parsed.data.rows) {
-    if (row.action === "SKIP") {
-      skippedCount++;
-      continue;
-    }
+  if (approvedRows.length === 0) {
+    return NextResponse.json({ createdCount: 0, updatedCount: 0, skippedCount });
+  }
 
-    const existing = row.existingId
-      ? await prisma.participant.findUnique({ where: { id: row.existingId } })
-      : await prisma.participant.findFirst({
-          where: {
-            OR: [
-              { teamIdCode: row.teamIdCode },
-              { email: { equals: row.email, mode: "insensitive" } },
-            ],
-          },
-        });
+  // Deduplicate within the chunk itself (last-wins)
+  const dedupedMap = new Map<string, (typeof approvedRows)[number]>();
+  for (const r of approvedRows) {
+    dedupedMap.set(r.teamIdCode, r);
+  }
+  const uniqueApproved = Array.from(dedupedMap.values());
 
-    if (existing) {
-      await prisma.$transaction(async (tx) => {
-        if (existing.teamId) {
-          await tx.team.update({
-            where: { id: existing.teamId },
-            data: { teamName: row.teamName, teamIdCode: row.teamIdCode },
-          });
-        }
-        await tx.participant.update({
-          where: { id: existing.id },
-          data: {
-            hasTeamId: true,
-            teamIdCode: row.teamIdCode,
-            email: row.email,
-            teamName: row.teamName,
-          },
-        });
+  const teamIdCodes = uniqueApproved.map((r) => r.teamIdCode);
+  const emails = uniqueApproved.map((r) => r.email);
+
+  // Scoped query only for rows in this chunk (fast!)
+  const existingMatches = await prisma.participant.findMany({
+    where: {
+      OR: [
+        { teamIdCode: { in: teamIdCodes } },
+        { email: { in: emails } },
+      ],
+    },
+    select: { id: true, teamIdCode: true, email: true, teamId: true },
+  });
+
+  const byId = new Map(existingMatches.map((p) => [p.id, p]));
+  const byTeamId = new Map(
+    existingMatches.filter((p) => p.teamIdCode).map((p) => [p.teamIdCode!.toUpperCase(), p])
+  );
+  const byEmail = new Map(
+    existingMatches.filter((p) => p.email).map((p) => [p.email!.toLowerCase(), p])
+  );
+
+  const toUpdate: Array<{
+    existingId: string;
+    teamId: string | null;
+    teamIdCode: string;
+    email: string;
+    teamName: string;
+  }> = [];
+  const toCreate: Array<{
+    teamIdCode: string;
+    email: string;
+    teamName: string;
+  }> = [];
+
+  for (const row of uniqueApproved) {
+    const match =
+      (row.existingId ? byId.get(row.existingId) : undefined) ||
+      byTeamId.get(row.teamIdCode) ||
+      byEmail.get(row.email);
+
+    if (match) {
+      toUpdate.push({
+        existingId: match.id,
+        teamId: match.teamId,
+        teamIdCode: row.teamIdCode,
+        email: row.email,
+        teamName: row.teamName,
       });
-      updatedCount++;
     } else {
-      const rec = generateRecoveryKey();
-      await prisma.$transaction(async (tx) => {
-        const team = await tx.team.upsert({
-          where: { teamIdCode: row.teamIdCode },
-          update: { teamName: row.teamName, verificationStatus: "MANUALLY_VERIFIED" },
-          create: {
-            teamIdCode: row.teamIdCode,
-            teamName: row.teamName,
-            verificationStatus: "MANUALLY_VERIFIED",
-          },
-        });
-
-        await tx.participant.create({
-          data: {
-            hasTeamId: true,
-            teamIdCode: row.teamIdCode,
-            email: row.email,
-            teamName: row.teamName,
-            teamId: team.id,
-            verificationStatus: "MANUALLY_VERIFIED",
-            recoveryKeyHash: hashRecoveryKey(rec),
-            recoveryKeyPrefix: rec.slice(0, 13),
-          },
-        });
+      toCreate.push({
+        teamIdCode: row.teamIdCode,
+        email: row.email,
+        teamName: row.teamName,
       });
-      createdCount++;
     }
   }
 
-  await recordAuditLog({
-    adminUserId: admin.id,
-    adminName: admin.fullName,
-    action: "TEAMS_BULK_IMPORTED",
-    entityType: "participant",
-    metadata: { createdCount, updatedCount, skippedCount },
-  });
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  if (toCreate.length > 0) {
+    await prisma.team.createMany({
+      data: toCreate.map((r) => ({
+        teamIdCode: r.teamIdCode,
+        teamName: r.teamName,
+        verificationStatus: "MANUALLY_VERIFIED",
+      })),
+      skipDuplicates: true,
+    });
+
+    const createdTeams = await prisma.team.findMany({
+      where: { teamIdCode: { in: toCreate.map((r) => r.teamIdCode) } },
+      select: { id: true, teamIdCode: true },
+    });
+    const teamIdMap = new Map(
+      createdTeams.filter((t) => t.teamIdCode).map((t) => [t.teamIdCode!, t.id])
+    );
+
+    const participantRes = await prisma.participant.createMany({
+      data: toCreate.map((r) => {
+        const rec = generateRecoveryKey();
+        return {
+          hasTeamId: true,
+          teamIdCode: r.teamIdCode,
+          email: r.email,
+          teamName: r.teamName,
+          teamId: teamIdMap.get(r.teamIdCode) ?? null,
+          verificationStatus: "MANUALLY_VERIFIED",
+          recoveryKeyHash: hashRecoveryKey(rec),
+          recoveryKeyPrefix: rec.slice(0, 13),
+        };
+      }),
+      skipDuplicates: true,
+    });
+    createdCount = participantRes.count;
+  }
+
+  if (toUpdate.length > 0) {
+    await prisma.$transaction(
+      toUpdate.flatMap((u) => [
+        ...(u.teamId
+          ? [
+              prisma.team.update({
+                where: { id: u.teamId },
+                data: {
+                  teamName: u.teamName,
+                  teamIdCode: u.teamIdCode,
+                  verificationStatus: "MANUALLY_VERIFIED",
+                },
+              }),
+            ]
+          : []),
+        prisma.participant.update({
+          where: { id: u.existingId },
+          data: {
+            hasTeamId: true,
+            teamIdCode: u.teamIdCode,
+            email: u.email,
+            teamName: u.teamName,
+            verificationStatus: "MANUALLY_VERIFIED",
+          },
+        }),
+      ])
+    );
+    updatedCount = toUpdate.length;
+  }
+
+  if (parsed.data.isFinalChunk) {
+    await recordAuditLog({
+      adminUserId: admin.id,
+      adminName: admin.fullName,
+      action: "TEAMS_BULK_IMPORTED",
+      entityType: "participant",
+      metadata: { createdCount, updatedCount, skippedCount },
+    });
+  }
 
   return NextResponse.json({ createdCount, updatedCount, skippedCount });
 }

@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
   const participants = await prisma.participant.findMany({
     where: where as never,
     orderBy: { createdAt: "desc" },
-    take: 250,
+    take: 1000,
     select: {
       id: true,
       hasTeamId: true,
