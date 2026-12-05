@@ -49,6 +49,15 @@ export async function POST(request: NextRequest) {
   });
 
   if (existing) {
+    if (existing.isSuspended) {
+      return NextResponse.json(
+        {
+          suspended: true,
+          error: "This Team ID is suspended. Please contact the coordinators.",
+        },
+        { status: 403 }
+      );
+    }
     if (existing.passwordHash) {
       if (!password) {
         return NextResponse.json(
@@ -62,6 +71,13 @@ export async function POST(request: NextRequest) {
           { error: "Incorrect password for this Team ID." },
           { status: 401 }
         );
+      }
+
+      if (existing.mustChangePassword) {
+        return NextResponse.json({
+          requiresPasswordChange: true,
+          teamIdCode: existing.teamIdCode,
+        });
       }
 
       const session = await createParticipantSession(existing.id, {
@@ -94,14 +110,56 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    return NextResponse.json(
-      {
-        requiresRecoveryKey: true,
-        error:
-          "A support profile already exists for this Team ID. Please use Forgot Password or enter your Recovery Key to restore access.",
+    // Pre-imported team setting their password for the first time
+    const passCheck = teamPasswordSchema.safeParse(password || "");
+    if (!passCheck.success) {
+      return NextResponse.json(
+        { error: passCheck.error.issues[0]?.message || "Invalid password" },
+        { status: 400 }
+      );
+    }
+    if (password !== confirmPassword) {
+      return NextResponse.json(
+        { error: "Password and Confirm Password do not match." },
+        { status: 400 }
+      );
+    }
+
+    const passwordHash = await hashPassword(passCheck.data);
+    const recoveryKey = generateRecoveryKey();
+    const recoveryKeyHash = hashRecoveryKey(recoveryKey);
+    const recoveryKeyPrefix = recoveryKey.slice(0, 13);
+
+    const updated = await prisma.participant.update({
+      where: { id: existing.id },
+      data: {
+        passwordHash,
+        recoveryKeyHash,
+        recoveryKeyPrefix,
       },
-      { status: 409 }
-    );
+      select: {
+        id: true,
+        hasTeamId: true,
+        teamIdCode: true,
+        email: true,
+        teamName: true,
+        fullName: true,
+        recoveryKeyPrefix: true,
+        createdAt: true,
+      },
+    });
+
+    const session = await createParticipantSession(updated.id, {
+      userAgent: request.headers.get("user-agent"),
+      ipAddress: ip,
+    });
+    await setParticipantSessionCookie(session.rawToken, session.expiresAt);
+
+    return NextResponse.json({
+      participant: updated,
+      recoveryKey,
+      isNewProfile: true,
+    });
   }
 
   // New Team ID profile: require strong password (> 8 chars + special char) and confirmation

@@ -73,6 +73,7 @@ export async function getParticipantSession(): Promise<AuthenticatedParticipant 
           email: true,
           teamName: true,
           fullName: true,
+          isSuspended: true,
           recoveryKeyPrefix: true,
           createdAt: true,
         },
@@ -81,7 +82,7 @@ export async function getParticipantSession(): Promise<AuthenticatedParticipant 
   });
 
   if (!session) return null;
-  if (session.expiresAt.getTime() < Date.now()) {
+  if (session.expiresAt.getTime() < Date.now() || session.participant.isSuspended) {
     await prisma.participantSession.delete({ where: { id: session.id } }).catch(() => {});
     return null;
   }

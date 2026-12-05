@@ -12,12 +12,26 @@ export const teamPasswordSchema = z
     "Password must include at least one special character (e.g. !@#$%^&*)"
   );
 
+export function normalizeTeamId(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[\s.,;:!?"'()]+|[\s.,;:!?"'()]+$/g, "")
+    .toUpperCase();
+}
+
 export const teamIdCodeSchema = z
   .string()
-  .trim()
-  .min(3, "Team ID must be at least 3 characters")
-  .max(60, "Team ID is too long")
-  .transform((v) => v.toUpperCase());
+  .transform(normalizeTeamId)
+  .pipe(
+    z
+      .string()
+      .min(3, "Team ID must be at least 3 characters")
+      .max(60, "Team ID is too long")
+      .regex(
+        /^[A-Z0-9-]+$/,
+        "Team ID can only contain letters, numbers, and hyphens (e.g. HH-VITB-JHU-2027-00204)"
+      )
+  );
 
 export const teamIdAccessSchema = z.object({
   teamIdCode: teamIdCodeSchema,

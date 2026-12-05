@@ -26,6 +26,28 @@ export function generateRecoveryKey(): string {
   return `HH27-REC-${segment(4)}-${segment(4)}-${segment(4)}`;
 }
 
+export function generateTemporaryPassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const special = "!@#$%&*";
+  const pick = (pool: string) => pool[crypto.randomBytes(1)[0] % pool.length];
+  // Guaranteed to satisfy >8 chars, upper, lower, digit, and special character
+  return (
+    "HH" +
+    pick(upper) +
+    pick(lower) +
+    pick(lower) +
+    pick(digits) +
+    pick(digits) +
+    pick(special) +
+    pick(upper) +
+    pick(lower) +
+    pick(digits) +
+    pick(special)
+  );
+}
+
 export function hashRecoveryKey(key: string): string {
   const normalized = key.trim().toUpperCase();
   return crypto.createHmac("sha256", getSessionSecret()).update(normalized).digest("hex");

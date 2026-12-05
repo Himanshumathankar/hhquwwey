@@ -32,6 +32,16 @@ export async function POST(request: NextRequest) {
     where: { teamIdCode },
   });
 
+  if (participant?.isSuspended) {
+    return NextResponse.json(
+      {
+        suspended: true,
+        error: "This Team ID is suspended. Please contact the coordinators.",
+      },
+      { status: 403 }
+    );
+  }
+
   if (!participant || !verifyRecoveryKey(recoveryKey, participant.recoveryKeyHash)) {
     return NextResponse.json(
       { error: "Invalid Team ID or Recovery Key." },

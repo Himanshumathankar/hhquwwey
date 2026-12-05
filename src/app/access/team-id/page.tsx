@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,12 +12,18 @@ import {
   KeyRound,
   CheckCircle2,
   Circle,
+  Ban,
 } from "lucide-react";
 import { PublicHeader } from "@/components/layout/public-header";
 import { RecoveryKeyReveal } from "@/components/participant/recovery-key-modal";
 import { useToast } from "@/components/ui/toast";
 
-type FlowStep = "enter-team-id" | "create-password" | "login-password" | "forgot-password";
+type FlowStep =
+  | "enter-team-id"
+  | "create-password"
+  | "login-password"
+  | "change-temp-password"
+  | "forgot-password";
 
 const SPECIAL_CHAR_RE = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]/;
 
@@ -29,6 +35,7 @@ export default function AccessWithTeamIdPage() {
   const [teamIdCode, setTeamIdCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [temporaryPassword, setTemporaryPassword] = useState("");
   const [recoveryKeyInput, setRecoveryKeyInput] = useState("");
 
   const [showPassword, setShowPassword] = useState(false);
@@ -37,6 +44,21 @@ export default function AccessWithTeamIdPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdRecoveryKey, setCreatedRecoveryKey] = useState<string | null>(null);
+  const [suspendedOpen, setSuspendedOpen] = useState(false);
+  const suspendedDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = suspendedDialogRef.current;
+    if (!dialog) return;
+    if (suspendedOpen && !dialog.open) dialog.showModal();
+    else if (!suspendedOpen && dialog.open) dialog.close();
+  }, [suspendedOpen]);
+
+  const cleanTeamId = (raw: string) =>
+    raw
+      .trim()
+      .replace(/^[\s.,;:!?"'()]+|[\s.,;:!?"'()]+$/g, "")
+      .toUpperCase();
 
   const hasMinLen = password.length > 8;
   const hasUpper = /[A-Z]/.test(password);
@@ -48,9 +70,14 @@ export default function AccessWithTeamIdPage() {
 
   const handleCheckTeamId = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = teamIdCode.trim().toUpperCase();
+    const trimmed = cleanTeamId(teamIdCode);
+    setTeamIdCode(trimmed);
     if (trimmed.length < 3) {
       setError("Please enter your Team ID (e.g. HH-VITB-JHU-2027-00340).");
+      return;
+    }
+    if (!/^[A-Z0-9-]+$/.test(trimmed)) {
+      setError("Team ID can only contain letters, numbers, and hyphens (no dots or spaces).");
       return;
     }
 
@@ -63,6 +90,10 @@ export default function AccessWithTeamIdPage() {
         body: JSON.stringify({ teamIdCode: trimmed }),
       });
       const data = await res.json();
+      if (data.suspended) {
+        setSuspendedOpen(true);
+        return;
+      }
       if (!res.ok) {
         setError(data.error || "Unable to verify Team ID.");
         return;
@@ -73,9 +104,6 @@ export default function AccessWithTeamIdPage() {
       setConfirmPassword("");
       if (data.exists && data.hasPassword) {
         setStep("login-password");
-      } else if (data.exists && !data.hasPassword) {
-        setStep("forgot-password");
-        setError("Please use your Recovery Key to set a team password.");
       } else {
         setStep("create-password");
       }
@@ -119,6 +147,11 @@ export default function AccessWithTeamIdPage() {
       });
       const data = await res.json();
 
+      if (data.suspended) {
+        setSuspendedOpen(true);
+        return;
+      }
+
       if (res.status === 409 && data.requiresRecoveryKey) {
         setStep("forgot-password");
         setError(data.error);
@@ -127,6 +160,19 @@ export default function AccessWithTeamIdPage() {
 
       if (!res.ok) {
         setError(data.error || "Unable to access support portal.");
+        return;
+      }
+
+      if (data.requiresPasswordChange) {
+        setTemporaryPassword(password);
+        setPassword("");
+        setConfirmPassword("");
+        setStep("change-temp-password");
+        toast({
+          title: "Temporary password verified",
+          description: "Please set a new team password to continue.",
+          type: "info",
+        });
         return;
       }
 
@@ -141,6 +187,54 @@ export default function AccessWithTeamIdPage() {
         toast({ title: "Signed in to team portal", type: "success" });
         router.push("/dashboard");
       }
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompleteTempReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!isStrongPassword) {
+      setError(
+        "New password must be more than 8 characters and include uppercase, lowercase, number, and special character."
+      );
+      return;
+    }
+    if (!passwordsMatch) {
+      setError("New password and Confirm Password do not match.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/participant/access/complete-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          teamIdCode: teamIdCode.trim().toUpperCase(),
+          temporaryPassword,
+          newPassword: password,
+          confirmPassword,
+        }),
+      });
+      const data = await res.json();
+      if (data.suspended) {
+        setSuspendedOpen(true);
+        return;
+      }
+      if (!res.ok) {
+        setError(data.error || "Unable to update password.");
+        return;
+      }
+      setCreatedRecoveryKey(data.recoveryKey);
+      toast({
+        title: "Password updated!",
+        description: "Save or download your new Recovery Key before continuing.",
+        type: "success",
+      });
     } catch {
       setError("Network error. Please try again.");
     } finally {
@@ -180,6 +274,10 @@ export default function AccessWithTeamIdPage() {
         }),
       });
       const data = await res.json();
+      if (data.suspended) {
+        setSuspendedOpen(true);
+        return;
+      }
       if (!res.ok) {
         setError(data.error || "Unable to reset password.");
         return;
@@ -257,11 +355,13 @@ export default function AccessWithTeamIdPage() {
                 <h1 className="text-xl font-bold text-[var(--text-primary)]">
                   {step === "forgot-password"
                     ? "Reset Team Password"
-                    : step === "create-password"
-                      ? "Set Up Team Password"
-                      : step === "login-password"
-                        ? "Team Sign In"
-                        : "Access with Team ID"}
+                    : step === "change-temp-password"
+                      ? "Set New Team Password"
+                      : step === "create-password"
+                        ? "Set Up Team Password"
+                        : step === "login-password"
+                          ? "Team Sign In"
+                          : "Access with Team ID"}
                 </h1>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {step === "create-password"
@@ -481,6 +581,106 @@ export default function AccessWithTeamIdPage() {
               </form>
             )}
 
+            {step === "change-temp-password" && (
+              <form onSubmit={handleCompleteTempReset} className="space-y-4" noValidate>
+                <div className="rounded-xl bg-amber-50 p-3.5 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  You signed in with a temporary password for{" "}
+                  <strong className="font-mono">{teamIdCode}</strong>. Please set a new team
+                  password now. A new Recovery Key will be generated for your team right after.
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="changeTempNewPassword"
+                    className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
+                  >
+                    New Team Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="changeTempNewPassword"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="Enter new strong password"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-4 pr-11 py-3 text-base text-[var(--text-primary)] min-h-12"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--text-secondary)]"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="changeTempConfirmPassword"
+                    className="block text-sm font-medium text-[var(--text-primary)] mb-1.5"
+                  >
+                    Confirm New Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="changeTempConfirmPassword"
+                      type={showConfirmPassword ? "text" : "password"}
+                      required
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="Re-enter new password"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-4 pr-11 py-3 text-base text-[var(--text-primary)] min-h-12"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                      aria-pressed={showConfirmPassword}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--text-secondary)]"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <PasswordRules />
+
+                {error && (
+                  <p
+                    role="alert"
+                    className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                  >
+                    {error}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 px-5 py-3 text-sm font-semibold text-white min-h-12"
+                >
+                  <span>{submitting ? "Updating Password..." : "Save New Password & Get Recovery Key"}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+            )}
+
             {step === "forgot-password" && (
               <form onSubmit={handleForgotPassword} className="space-y-4" noValidate>
                 <div>
@@ -619,6 +819,42 @@ export default function AccessWithTeamIdPage() {
           </div>
         )}
       </main>
+
+      <dialog
+        ref={suspendedDialogRef}
+        aria-labelledby="suspended-dialog-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          setSuspendedOpen(false);
+        }}
+        className="m-auto max-w-md w-[calc(100%-2rem)] rounded-2xl border border-rose-300 bg-[var(--bg-surface)] p-6 text-[var(--text-primary)] shadow-2xl dark:border-rose-800"
+      >
+        <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-100 dark:bg-rose-950 shrink-0">
+            <Ban className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 id="suspended-dialog-title" className="text-lg font-bold text-[var(--text-primary)]">
+              Team ID Suspended
+            </h1>
+            <p className="text-xs font-mono text-[var(--text-secondary)]">{teamIdCode}</p>
+          </div>
+        </div>
+        <p className="mt-4 text-sm text-[var(--text-secondary)] leading-relaxed">
+          This Team ID is currently suspended. Please contact the HealthHack 2027 coordinators for
+          assistance.
+        </p>
+        <div className="mt-6 flex justify-end">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setSuspendedOpen(false)}
+            className="rounded-xl bg-rose-600 hover:bg-rose-700 px-5 py-2.5 text-sm font-semibold text-white"
+          >
+            Okay
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

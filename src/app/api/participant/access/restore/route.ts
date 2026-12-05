@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { restoreAccessSchema } from "@/lib/validation";
+import { restoreAccessSchema, normalizeTeamId } from "@/lib/validation";
 import { verifyRecoveryKey } from "@/lib/crypto";
 import {
   createParticipantSession,
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   const trimmedId = identifier.trim();
 
   let participant = await prisma.participant.findUnique({
-    where: { teamIdCode: trimmedId.toUpperCase() },
+    where: { teamIdCode: normalizeTeamId(trimmedId) },
   });
 
   if (!participant) {
@@ -47,6 +47,16 @@ export async function POST(request: NextRequest) {
         ...(teamName ? { teamName: { equals: teamName.trim(), mode: "insensitive" } } : {}),
       },
     });
+  }
+
+  if (participant?.isSuspended) {
+    return NextResponse.json(
+      {
+        suspended: true,
+        error: "This Team ID is suspended. Please contact the coordinators.",
+      },
+      { status: 403 }
+    );
   }
 
   if (!participant || !verifyRecoveryKey(recoveryKey, participant.recoveryKeyHash)) {

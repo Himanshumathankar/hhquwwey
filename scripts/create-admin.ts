@@ -12,7 +12,9 @@ function getArg(flag: string): string | undefined {
 }
 
 async function main() {
+  console.log("Connecting to database & bootstrapping system roles/categories...");
   await ensureSystemBootstrap();
+  console.log("Bootstrap ready. Processing admin account...");
 
   const email = (getArg("--email") || process.env.ADMIN_BOOTSTRAP_EMAIL || "").trim().toLowerCase();
   const fullName = (getArg("--name") || process.env.ADMIN_BOOTSTRAP_NAME || "HealthHack Admin").trim();

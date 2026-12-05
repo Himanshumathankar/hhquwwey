@@ -10,6 +10,7 @@ import {
 import { recordAuditLog } from "@/lib/services/audit-service";
 import {
   generateRecoveryKey,
+  generateTemporaryPassword,
   hashRecoveryKey,
   verifyRecoveryKey,
   hashPassword,
@@ -17,7 +18,7 @@ import {
 } from "@/lib/crypto";
 import { validateAttachmentFile } from "@/lib/storage";
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS } from "@/lib/constants";
-import { teamPasswordSchema, teamIdForgotPasswordSchema } from "@/lib/validation";
+import { teamPasswordSchema, teamIdForgotPasswordSchema, teamIdCodeSchema } from "@/lib/validation";
 
 describe("HealthHack 2027 Support Portal Core Tests", () => {
   let categoryId: string;
@@ -343,5 +344,55 @@ describe("HealthHack 2027 Support Portal Core Tests", () => {
       },
     });
     expect(unreadForP2).toBeNull();
+  });
+
+  it("generates compliant temporary passwords and clears mustChangePassword with a new recovery key", async () => {
+    const tempPw = generateTemporaryPassword();
+    expect(teamPasswordSchema.safeParse(tempPw).success).toBe(true);
+
+    const updated = await prisma.participant.update({
+      where: { id: participant1Id },
+      data: {
+        passwordHash: await hashPassword(tempPw),
+        mustChangePassword: true,
+      },
+    });
+    expect(updated.mustChangePassword).toBe(true);
+    expect(await verifyPassword(tempPw, updated.passwordHash!)).toBe(true);
+
+    const newRec = generateRecoveryKey();
+    const completed = await prisma.participant.update({
+      where: { id: participant1Id },
+      data: {
+        passwordHash: await hashPassword("FinalNewPass!2027"),
+        mustChangePassword: false,
+        recoveryKeyHash: hashRecoveryKey(newRec),
+        recoveryKeyPrefix: newRec.slice(0, 13),
+      },
+    });
+    expect(completed.mustChangePassword).toBe(false);
+    expect(verifyRecoveryKey(newRec, completed.recoveryKeyHash)).toBe(true);
+  });
+
+  it("normalizes trailing punctuation on Team IDs and supports suspend/unsuspend", async () => {
+    const cleaned = teamIdCodeSchema.safeParse("  hh-vitb-jhu-2027-00204.  ");
+    expect(cleaned.success).toBe(true);
+    if (cleaned.success) {
+      expect(cleaned.data).toBe("HH-VITB-JHU-2027-00204");
+    }
+
+    expect(teamIdCodeSchema.safeParse("HH VITB@2027").success).toBe(false);
+
+    const suspended = await prisma.participant.update({
+      where: { id: participant1Id },
+      data: { isSuspended: true },
+    });
+    expect(suspended.isSuspended).toBe(true);
+
+    const unsuspended = await prisma.participant.update({
+      where: { id: participant1Id },
+      data: { isSuspended: false },
+    });
+    expect(unsuspended.isSuspended).toBe(false);
   });
 });

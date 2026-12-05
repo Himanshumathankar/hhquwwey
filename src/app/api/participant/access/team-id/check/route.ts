@@ -24,8 +24,18 @@ export async function POST(request: NextRequest) {
 
   const existing = await prisma.participant.findUnique({
     where: { teamIdCode: parsed.data },
-    select: { id: true, passwordHash: true },
+    select: { id: true, passwordHash: true, isSuspended: true },
   });
+
+  if (existing?.isSuspended) {
+    return NextResponse.json(
+      {
+        suspended: true,
+        error: "This Team ID is suspended. Please contact the coordinators.",
+      },
+      { status: 403 }
+    );
+  }
 
   return NextResponse.json({
     teamIdCode: parsed.data,
