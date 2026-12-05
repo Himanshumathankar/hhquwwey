@@ -15,7 +15,8 @@ export async function createTicketWithSequence(params: {
   participantId: string;
   teamId: string | null;
   categoryId: string;
-  teamLeaderStatus: TeamLeaderStatus;
+  priority?: TicketPriority;
+  teamLeaderStatus?: TeamLeaderStatus;
   submittedTeamName: string;
   submittedByName: string;
   subject: string;
@@ -73,13 +74,13 @@ export async function createTicketWithSequence(params: {
         teamId: params.teamId,
         categoryId: params.categoryId,
         departmentId,
-        teamLeaderStatus: params.teamLeaderStatus,
+        teamLeaderStatus: params.teamLeaderStatus || "NOT_APPLICABLE",
         submittedTeamName: params.submittedTeamName,
         submittedByName: params.submittedByName,
         subject: params.subject,
         description: params.description,
         status: "OPEN",
-        priority: settings.defaultPriority || "NORMAL",
+        priority: params.priority || settings.defaultPriority || "NORMAL",
         idempotencyKey: params.idempotencyKey || null,
       },
       include: {

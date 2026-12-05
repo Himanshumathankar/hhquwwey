@@ -212,7 +212,7 @@ export default function ParticipantTicketDetailPage() {
             </div>
           </div>
 
-          <dl className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 border-t border-[var(--border-subtle)] text-xs">
+          <dl className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 border-t border-[var(--border-subtle)] text-xs">
             <div>
               <dt className="text-[var(--text-secondary)]">Team Name</dt>
               <dd className="mt-0.5 font-semibold text-[var(--text-primary)]">
@@ -223,12 +223,6 @@ export default function ParticipantTicketDetailPage() {
               <dt className="text-[var(--text-secondary)]">Submitted By</dt>
               <dd className="mt-0.5 font-semibold text-[var(--text-primary)]">
                 {ticket.submittedByName}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[var(--text-secondary)]">Team Leader Status</dt>
-              <dd className="mt-0.5 font-semibold text-[var(--text-primary)]">
-                {TEAM_LEADER_LABELS[ticket.teamLeaderStatus]}
               </dd>
             </div>
             <div>

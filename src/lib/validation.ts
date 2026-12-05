@@ -84,7 +84,8 @@ export const restoreAccessSchema = z.object({
 
 export const createTicketSchema = z.object({
   categoryId: z.string().min(1, "Please select a query category"),
-  teamLeaderStatus: z.enum(["YES", "NO", "NOT_APPLICABLE"]),
+  priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional().default("NORMAL"),
+  teamLeaderStatus: z.enum(["YES", "NO", "NOT_APPLICABLE"]).optional().default("NOT_APPLICABLE"),
   submittedTeamName: z
     .string()
     .trim()

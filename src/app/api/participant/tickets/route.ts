@@ -140,7 +140,8 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     rawFields = {
       categoryId: formData.get("categoryId"),
-      teamLeaderStatus: formData.get("teamLeaderStatus"),
+      priority: formData.get("priority") || "NORMAL",
+      teamLeaderStatus: formData.get("teamLeaderStatus") || "NOT_APPLICABLE",
       submittedTeamName: formData.get("submittedTeamName"),
       submittedByName: formData.get("submittedByName"),
       subject: formData.get("subject"),
@@ -210,6 +211,7 @@ export async function POST(request: NextRequest) {
       participantId: session.participant.id,
       teamId: null,
       categoryId: parsed.data.categoryId,
+      priority: parsed.data.priority,
       teamLeaderStatus: parsed.data.teamLeaderStatus,
       submittedTeamName: parsed.data.submittedTeamName,
       submittedByName: parsed.data.submittedByName,

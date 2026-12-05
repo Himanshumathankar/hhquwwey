@@ -54,7 +54,7 @@ export default function NewTicketPage() {
   const [faqSuggestions, setFaqSuggestions] = useState<FaqSuggestion[]>([]);
 
   const [categoryId, setCategoryId] = useState("");
-  const [teamLeaderStatus, setTeamLeaderStatus] = useState<"YES" | "NO" | "NOT_APPLICABLE">("YES");
+  const [priority, setPriority] = useState<"LOW" | "NORMAL" | "HIGH" | "URGENT">("NORMAL");
   const [submittedTeamName, setSubmittedTeamName] = useState("");
   const [submittedByName, setSubmittedByName] = useState("");
   const [subject, setSubject] = useState("");
@@ -94,7 +94,7 @@ export default function NewTicketPage() {
         if (raw) {
           const draft = JSON.parse(raw);
           if (draft.categoryId) setCategoryId(draft.categoryId);
-          if (draft.teamLeaderStatus) setTeamLeaderStatus(draft.teamLeaderStatus);
+          if (draft.priority) setPriority(draft.priority);
           if (draft.submittedTeamName && !meData.participant.teamName) {
             setSubmittedTeamName(draft.submittedTeamName);
           }
@@ -116,7 +116,7 @@ export default function NewTicketPage() {
         DRAFT_KEY,
         JSON.stringify({
           categoryId,
-          teamLeaderStatus,
+          priority,
           submittedTeamName,
           submittedByName,
           subject,
@@ -124,7 +124,7 @@ export default function NewTicketPage() {
         })
       );
     } catch {}
-  }, [categoryId, teamLeaderStatus, submittedTeamName, submittedByName, subject, description, submittedTicket]);
+  }, [categoryId, priority, submittedTeamName, submittedByName, subject, description, submittedTicket]);
 
   // Live FAQ suggestions when category or subject changes
   useEffect(() => {
@@ -206,7 +206,7 @@ export default function NewTicketPage() {
     try {
       const formData = new FormData();
       formData.append("categoryId", categoryId);
-      formData.append("teamLeaderStatus", teamLeaderStatus);
+      formData.append("priority", priority);
       formData.append("submittedTeamName", submittedTeamName.trim());
       formData.append("submittedByName", submittedByName.trim());
       formData.append("subject", subject.trim());
@@ -440,32 +440,33 @@ export default function NewTicketPage() {
                     </select>
                   </div>
 
-                  {/* Field 2: Team Leader */}
+                  {/* Field 2: Priority */}
                   <fieldset>
                     <legend className="text-sm font-medium text-[var(--text-primary)] mb-2">
-                      2. Are you the Team Leader? <span className="text-rose-500">*</span>
+                      2. Priority <span className="text-rose-500">*</span>
                     </legend>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {[
-                        { value: "YES", label: "Yes, I am the team leader" },
-                        { value: "NO", label: "No, I am a team member" },
-                        { value: "NOT_APPLICABLE", label: "Not applicable" },
+                        { value: "LOW", label: "Low" },
+                        { value: "NORMAL", label: "Normal" },
+                        { value: "HIGH", label: "High" },
+                        { value: "URGENT", label: "Urgent" },
                       ].map((opt) => (
                         <label
                           key={opt.value}
                           className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-sm cursor-pointer transition-colors ${
-                            teamLeaderStatus === opt.value
+                            priority === opt.value
                               ? "border-teal-500 bg-teal-50/70 text-[var(--text-primary)] dark:bg-teal-950/40"
                               : "border-[var(--border-subtle)] bg-[var(--bg-page)] text-[var(--text-secondary)]"
                           }`}
                         >
                           <input
                             type="radio"
-                            name="teamLeaderStatus"
+                            name="priority"
                             value={opt.value}
-                            checked={teamLeaderStatus === opt.value}
+                            checked={priority === opt.value}
                             onChange={() =>
-                              setTeamLeaderStatus(opt.value as "YES" | "NO" | "NOT_APPLICABLE")
+                              setPriority(opt.value as "LOW" | "NORMAL" | "HIGH" | "URGENT")
                             }
                             className="h-4 w-4"
                           />

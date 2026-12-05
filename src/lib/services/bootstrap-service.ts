@@ -12,8 +12,13 @@ let bootstrapped = false;
 export async function ensureSystemBootstrap() {
   if (bootstrapped) return;
   try {
-    const roleCount = await prisma.role.count();
-    if (roleCount > 0) {
+    const [roleCount, catCount, deptCount, settingCount] = await Promise.all([
+      prisma.role.count(),
+      prisma.ticketCategory.count(),
+      prisma.department.count(),
+      prisma.applicationSetting.count(),
+    ]);
+    if (roleCount > 0 && catCount > 0 && deptCount > 0 && settingCount > 0) {
       bootstrapped = true;
       return;
     }
