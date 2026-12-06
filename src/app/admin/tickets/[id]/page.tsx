@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { AdminShell, AdminUserSession } from "@/components/admin/admin-shell";
+import { useAdminContext } from "@/components/admin/admin-context";
 import { PriorityBadge, StatusBadge, VerificationBadge } from "@/components/ui/badges";
 import { useToast } from "@/components/ui/toast";
 import { formatIST } from "@/lib/time";
@@ -89,15 +90,12 @@ interface TicketFull {
 function TicketWorkspaceInner({ admin }: { admin: AdminUserSession }) {
   const params = useParams<{ id: string }>();
   const { toast } = useToast();
+  const { categories, departments, admins } = useAdminContext();
 
   const [ticket, setTicket] = useState<TicketFull | null>(null);
   const [otherTickets, setOtherTickets] = useState<Array<{ id: string; ticketNumber: string; subject: string; status: TicketStatus }>>([]);
   const [navTickets, setNavTickets] = useState<Array<{ id: string; ticketNumber: string; subject: string; status: TicketStatus }>>([]);
   const [navQuery, setNavQuery] = useState("");
-
-  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
-  const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
-  const [admins, setAdmins] = useState<Array<{ id: string; fullName: string }>>([]);
 
   const [editorMode, setEditorMode] = useState<"PUBLIC" | "INTERNAL">("PUBLIC");
   const [replyBody, setReplyBody] = useState("");
@@ -121,21 +119,44 @@ function TicketWorkspaceInner({ admin }: { admin: AdminUserSession }) {
 
   useEffect(() => {
     loadTicket();
-    Promise.all([
-      fetch("/api/categories").then((r) => r.json()),
-      fetch("/api/admin/departments").then((r) => (r.ok ? r.json() : { departments: [] })),
-      fetch("/api/admin/users").then((r) => (r.ok ? r.json() : { users: [] })),
-      fetch("/api/admin/tickets?pageSize=25").then((r) => (r.ok ? r.json() : { tickets: [] })),
-    ]).then(([c, d, u, t]) => {
-      setCategories(c.categories || []);
-      setDepartments(d.departments || []);
-      setAdmins(u.users || []);
-      setNavTickets(t.tickets || []);
-    });
+    fetch("/api/admin/tickets?pageSize=25")
+      .then((r) => (r.ok ? r.json() : { tickets: [] }))
+      .then((t) => setNavTickets(t.tickets || []));
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadTicket();
+      }
+    }, 10000);
+    return () => clearInterval(interval);
   }, [loadTicket]);
 
   const patchTicket = async (payload: Record<string, unknown>, successMsg?: string) => {
     if (!ticket) return;
+    const previousTicket = ticket;
+
+    // Optimistic UI update for instant feedback
+    setTicket((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      if (typeof payload.status === "string") next.status = payload.status as TicketStatus;
+      if (typeof payload.priority === "string") next.priority = payload.priority as TicketPriority;
+      if (typeof payload.isEscalated === "boolean") next.isEscalated = payload.isEscalated;
+      if (typeof payload.categoryId === "string") {
+        const cat = categories.find((c) => c.id === payload.categoryId);
+        if (cat) next.category = cat;
+      }
+      if (payload.departmentId !== undefined) {
+        const dept = departments.find((d) => d.id === payload.departmentId) || null;
+        next.department = dept;
+      }
+      if (payload.assignedAdminId !== undefined) {
+        const ag = admins.find((a) => a.id === payload.assignedAdminId);
+        next.assignedAdmin = ag ? { id: ag.id, fullName: ag.fullName, email: "" } : null;
+      }
+      return next;
+    });
+
     const res = await fetch(`/api/admin/tickets/${ticket.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -143,11 +164,30 @@ function TicketWorkspaceInner({ admin }: { admin: AdminUserSession }) {
     });
     const data = await res.json();
     if (!res.ok) {
+      setTicket(previousTicket);
       toast({ title: "Update failed", description: data.error, type: "error" });
       return;
     }
+
+    if (data.ticket) {
+      setTicket((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: data.ticket.status,
+              priority: data.ticket.priority,
+              isEscalated: data.ticket.isEscalated,
+              category: data.ticket.category,
+              department: data.ticket.department,
+              assignedAdmin: data.ticket.assignedAdmin,
+              tags: data.ticket.tags || prev.tags,
+              activityLogs: data.ticket.activityLogs || prev.activityLogs,
+              updatedAt: data.ticket.updatedAt,
+            }
+          : prev
+      );
+    }
     if (successMsg) toast({ title: successMsg, type: "success" });
-    await loadTicket();
   };
 
   const handleClaim = async () => {

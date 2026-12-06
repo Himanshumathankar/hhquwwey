@@ -350,8 +350,16 @@ export async function PATCH(
       department: true,
       assignedAdmin: { select: { id: true, fullName: true, email: true } },
       tagMappings: { include: { tag: true } },
+      activityLogs: { orderBy: { createdAt: "asc" } },
     },
   });
 
-  return NextResponse.json({ ticket: updated });
+  return NextResponse.json({
+    ticket: updated
+      ? {
+          ...updated,
+          tags: updated.tagMappings.map((m) => m.tag),
+        }
+      : null,
+  });
 }

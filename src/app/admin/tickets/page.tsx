@@ -15,6 +15,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { AdminShell, AdminUserSession } from "@/components/admin/admin-shell";
+import { useAdminContext } from "@/components/admin/admin-context";
 import { PriorityBadge, StatusBadge, VerificationBadge } from "@/components/ui/badges";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
@@ -81,8 +82,7 @@ function AdminTicketsWorkspace({ admin }: { admin: AdminUserSession }) {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const [categories, setCategories] = useState<FilterOption[]>([]);
-  const [admins, setAdmins] = useState<FilterOption[]>([]);
+  const { categories, admins } = useAdminContext();
   const [savedFilters, setSavedFilters] = useState<Array<{ id: string; name: string; filters: Record<string, string> }>>([]);
 
   // Filter states
@@ -124,15 +124,11 @@ function AdminTicketsWorkspace({ admin }: { admin: AdminUserSession }) {
   }, [q]);
 
   useEffect(() => {
-    Promise.all([
-      fetch("/api/categories").then((r) => r.json()),
-      fetch("/api/admin/users").then((r) => (r.ok ? r.json() : { users: [] })),
-      fetch("/api/admin/saved-filters").then((r) => (r.ok ? r.json() : { filters: [] })),
-    ]).then(([catData, userData, filterData]) => {
-      setCategories(catData.categories || []);
-      setAdmins(userData.users || []);
-      setSavedFilters(filterData.filters || []);
-    });
+    fetch("/api/admin/saved-filters")
+      .then((r) => (r.ok ? r.json() : { filters: [] }))
+      .then((filterData) => {
+        setSavedFilters(filterData.filters || []);
+      });
   }, []);
 
   const loadTickets = useCallback(async () => {
@@ -179,6 +175,12 @@ function AdminTicketsWorkspace({ admin }: { admin: AdminUserSession }) {
 
   useEffect(() => {
     loadTickets();
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadTickets();
+      }
+    }, 15000);
+    return () => clearInterval(interval);
   }, [loadTickets]);
 
   const toggleSelect = (id: string) => {

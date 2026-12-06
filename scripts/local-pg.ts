@@ -42,6 +42,11 @@ async function main() {
     await db.exec(fs.readFileSync(m5Path, "utf8"));
   }
 
+  const m6Path = path.resolve(process.cwd(), "prisma/migrations/0006_ticket_sequence_native/migration.sql");
+  if (fs.existsSync(m6Path)) {
+    await db.exec(fs.readFileSync(m6Path, "utf8"));
+  }
+
   const server = createServer(db);
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Local PostgreSQL (PGlite) server listening on 127.0.0.1:${PORT}`);

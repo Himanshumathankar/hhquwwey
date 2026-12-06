@@ -29,6 +29,7 @@ import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { useToast } from "@/components/ui/toast";
 import { PERMISSIONS } from "@/lib/constants";
 import { formatIST } from "@/lib/time";
+import { useAdminContext } from "./admin-context";
 
 export interface AdminUserSession {
   id: string;
@@ -59,23 +60,11 @@ function AdminShellInner({
   const searchParams = useSearchParams();
   const { toast } = useToast();
 
-  const [admin, setAdmin] = useState<AdminUserSession | null>(null);
+  const { admin, clearAdmin } = useAdminContext();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/admin/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!d?.authenticated) {
-          router.replace("/admin/login");
-          return;
-        }
-        setAdmin(d.admin);
-      });
-  }, [router]);
 
   const loadNotifications = useCallback(async () => {
     const res = await fetch("/api/admin/notifications");
@@ -104,6 +93,7 @@ function AdminShellInner({
 
   const handleLogout = async () => {
     await fetch("/api/admin/auth/logout", { method: "POST" });
+    clearAdmin();
     toast({ title: "Signed out of Admin Portal", type: "info" });
     router.push("/admin/login");
   };

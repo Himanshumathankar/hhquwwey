@@ -85,7 +85,8 @@ export default function ParticipantDashboardPage() {
       fetch("/api/participant/announcements").then((r) =>
         r.ok ? r.json() : { announcements: [], unreadCount: 0 }
       ),
-    ]).then(([meData, catData, annData]) => {
+      fetch("/api/participant/tickets").then((r) => (r.ok ? r.json() : null)),
+    ]).then(([meData, catData, annData, ticketData]) => {
       if (!meData?.authenticated) {
         router.replace("/");
         return;
@@ -98,6 +99,11 @@ export default function ParticipantDashboardPage() {
       setUnreadAnnouncements(unread);
       if (unread.length > 0) {
         setAnnouncementModalOpen(true);
+      }
+      if (ticketData) {
+        setTickets(ticketData.tickets || []);
+        if (ticketData.summary) setSummary(ticketData.summary);
+        setLoading(false);
       }
     });
   }, [router]);
@@ -136,7 +142,14 @@ export default function ParticipantDashboardPage() {
     }
   }, [participant, debouncedQ, categoryId, statusFilter, dateFilter, router]);
 
+  const hasFilters = Boolean(debouncedQ || categoryId || statusFilter || dateFilter);
+  const isInitialMountRef = React.useRef(true);
+
   useEffect(() => {
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
     loadTickets();
   }, [loadTickets]);
 
@@ -164,8 +177,6 @@ export default function ParticipantDashboardPage() {
     { label: "Resolved Tickets", value: summary.resolved, icon: CheckCircle2, color: "text-teal-600 dark:text-teal-400" },
     { label: "Closed Tickets", value: summary.closed, icon: Archive, color: "text-slate-500 dark:text-slate-400" },
   ];
-
-  const hasFilters = Boolean(debouncedQ || categoryId || statusFilter || dateFilter);
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-page)]">

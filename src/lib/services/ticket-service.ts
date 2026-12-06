@@ -39,14 +39,14 @@ export async function createTicketWithSequence(params: {
     }
   }
 
-  const settings = await getAppSettings();
+  const [settings, category] = await Promise.all([
+    getAppSettings(),
+    prisma.ticketCategory.findUnique({ where: { id: params.categoryId } }),
+  ]);
+
   if (!settings.allowNewSubmissions) {
     throw new Error("NEW_SUBMISSIONS_DISABLED");
   }
-
-  const category = await prisma.ticketCategory.findUnique({
-    where: { id: params.categoryId },
-  });
   if (!category || !category.isActive) {
     throw new Error("INVALID_CATEGORY");
   }
@@ -57,15 +57,14 @@ export async function createTicketWithSequence(params: {
       : null;
 
   const ticket = await prisma.$transaction(async (tx) => {
-    // Atomic increment of ticket sequence inside transaction
-    const seq = await tx.ticketSequence.upsert({
-      where: { id: "default" },
-      update: { lastValue: { increment: 1 } },
-      create: { id: "default", lastValue: 1 },
-    });
+    // Lock-free native PostgreSQL sequence (non-blocking under high concurrency)
+    const seqRows = await tx.$queryRaw<Array<{ next_val: bigint }>>`
+      SELECT nextval('hh_ticket_seq') AS next_val
+    `;
+    const seqValue = Number(seqRows[0]?.next_val ?? 1);
 
     const prefix = settings.ticketIdPrefix || "HH27-SUP";
-    const ticketNumber = `${prefix}-${String(seq.lastValue).padStart(6, "0")}`;
+    const ticketNumber = `${prefix}-${String(seqValue).padStart(6, "0")}`;
 
     const created = await tx.ticket.create({
       data: {

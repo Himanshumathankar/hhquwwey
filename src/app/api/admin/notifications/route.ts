@@ -8,35 +8,31 @@ export async function GET() {
   if (guard.errorResponse) return guard.errorResponse;
   const { admin } = guard;
 
-  // Ensure overdue notifications exist for tickets > responseWindowHours without duplicate spam
   const settings = await getAppSettings();
   const cutoff = new Date(Date.now() - settings.responseWindowHours * 60 * 60 * 1000);
 
+  // Single-query check for overdue tickets missing an OVERDUE_TICKET notification
   const overdueTickets = await prisma.ticket.findMany({
     where: {
       firstRespondedAt: null,
       status: { notIn: ["RESOLVED", "CLOSED"] },
       createdAt: { lt: cutoff },
+      notifications: { none: { type: "OVERDUE_TICKET" } },
     },
     select: { id: true, ticketNumber: true, subject: true, assignedAdminId: true },
     take: 20,
   });
 
-  for (const t of overdueTickets) {
-    const existing = await prisma.adminNotification.findFirst({
-      where: { ticketId: t.id, type: "OVERDUE_TICKET" },
+  if (overdueTickets.length > 0) {
+    await prisma.adminNotification.createMany({
+      data: overdueTickets.map((t) => ({
+        ticketId: t.id,
+        adminUserId: t.assignedAdminId ?? null,
+        type: "OVERDUE_TICKET",
+        title: `3h Target Exceeded: ${t.ticketNumber}`,
+        message: `"${t.subject}" has been waiting longer than ${settings.responseWindowHours} hours for a first response.`,
+      })),
     });
-    if (!existing) {
-      await prisma.adminNotification.create({
-        data: {
-          ticketId: t.id,
-          adminUserId: t.assignedAdminId ?? null,
-          type: "OVERDUE_TICKET",
-          title: `3h Target Exceeded: ${t.ticketNumber}`,
-          message: `"${t.subject}" has been waiting longer than ${settings.responseWindowHours} hours for a first response.`,
-        },
-      });
-    }
   }
 
   const notifications = await prisma.adminNotification.findMany({

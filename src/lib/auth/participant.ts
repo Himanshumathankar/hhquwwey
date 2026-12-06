@@ -87,13 +87,15 @@ export async function getParticipantSession(): Promise<AuthenticatedParticipant 
     return null;
   }
 
-  // Update lastSeenAt asynchronously (best-effort)
-  prisma.participantSession
-    .update({
-      where: { id: session.id },
-      data: { lastSeenAt: new Date() },
-    })
-    .catch(() => {});
+  // Throttle lastSeenAt updates to at most once every 5 minutes
+  if (Date.now() - session.lastSeenAt.getTime() > 5 * 60 * 1000) {
+    prisma.participantSession
+      .update({
+        where: { id: session.id },
+        data: { lastSeenAt: new Date() },
+      })
+      .catch(() => {});
+  }
 
   return {
     sessionId: session.id,

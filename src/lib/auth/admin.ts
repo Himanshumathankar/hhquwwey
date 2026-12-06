@@ -111,12 +111,14 @@ export async function getAdminSession(): Promise<AuthenticatedAdmin | null> {
     }
   }
 
-  prisma.adminSession
-    .update({
-      where: { id: session.id },
-      data: { lastSeenAt: new Date() },
-    })
-    .catch(() => {});
+  if (Date.now() - session.lastSeenAt.getTime() > 5 * 60 * 1000) {
+    prisma.adminSession
+      .update({
+        where: { id: session.id },
+        data: { lastSeenAt: new Date() },
+      })
+      .catch(() => {});
+  }
 
   return {
     sessionId: session.id,

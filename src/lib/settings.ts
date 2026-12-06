@@ -17,14 +17,20 @@ export interface AppSettings {
   participantInstructions: string;
 }
 
+const SETTINGS_TTL_MS = 60_000;
+let cachedSettings: { data: AppSettings; expiresAt: number } | null = null;
+
 export async function getAppSettings(): Promise<AppSettings> {
+  if (cachedSettings && cachedSettings.expiresAt > Date.now()) {
+    return cachedSettings.data;
+  }
   try {
     const rows = await prisma.applicationSetting.findMany();
     const map = new Map<string, unknown>();
     for (const row of rows) {
       map.set(row.key, row.value);
     }
-    return {
+    const result: AppSettings = {
       eventName: (map.get("eventName") as string) ?? DEFAULT_APP_SETTINGS.eventName,
       ticketIdPrefix: (map.get("ticketIdPrefix") as string) ?? DEFAULT_APP_SETTINGS.ticketIdPrefix,
       responseWindowHours: Number(map.get("responseWindowHours") ?? DEFAULT_APP_SETTINGS.responseWindowHours),
@@ -50,6 +56,8 @@ export async function getAppSettings(): Promise<AppSettings> {
       participantInstructions:
         (map.get("participantInstructions") as string) ?? DEFAULT_APP_SETTINGS.participantInstructions,
     };
+    cachedSettings = { data: result, expiresAt: Date.now() + SETTINGS_TTL_MS };
+    return result;
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
   }
@@ -66,5 +74,6 @@ export async function updateAppSettings(partial: Partial<AppSettings>): Promise<
       })
     )
   );
+  cachedSettings = null;
   return getAppSettings();
 }
